@@ -1,4 +1,7 @@
 # Changelog
+## 1.12.1
+- Fixed plugin not loading in the WordPress.org build. The guard used class_exists() on the class in this same file, so PHP returned before init() and the activation hook. It now uses the KRV_MAX_AUTOPOST_LOADED constant.
+- Added a Settings link on the Plugins screen.
 ## 1.12.0
 - Обновление больше не выключает автоворкер и не меняет stamp очереди и cutoff. Свежие queued остаются в очереди.
 - В ошибку при обновлении переводятся только queued старше 14 дней (фильтр `krv_max_autopost_stale_queue_days`, диапазон 1–3650). sent и partial_success не меняются.

@@ -2,13 +2,19 @@
 /**
  * Plugin Name: MAX Autopost (Free)
  * Description: Автопостинг из WordPress в MAX (platform-api2.max.ru): одно сообщение (IMAGE + TEXT + КНОПКА), image.payload = {token}/{url}, очередь WP-Cron, retry, логи.
- * Version: 1.12.0
+ * Version: 1.12.1
  * Author: Dr.Slon
  * Requires PHP: 8.0
  * Update URI: https://github.com/A-Krivoshen/max-autopost/
  */
 
 if (!defined('ABSPATH')) exit;
+
+// class_exists() is already true here: PHP declares this file's class while compiling it.
+// A runtime constant still stops a second copy (GitHub folder and the WordPress.org build).
+if (defined('KRV_MAX_AUTOPOST_LOADED')) { return; }
+define('KRV_MAX_AUTOPOST_LOADED', true);
+
 require_once __DIR__ . '/includes/class-krv-max-github-updater.php';
 
 final class KRV_MAX_Autopost {
@@ -20,7 +26,7 @@ final class KRV_MAX_Autopost {
     private const INSTALL_STAMP_OPT = 'krv_max_autopost_install_stamp';
     private const WORKER_ENABLED_OPT = 'krv_max_autopost_worker_enabled';
 
-    private const VERSION = '1.12.0';
+    private const VERSION = '1.12.1';
     private const UPDATE_REPO_URL = 'https://github.com/A-Krivoshen/max-autopost/';
     /** MAX Bot API host (migration from platform-api.max.ru → platform-api2.max.ru before 2026-07-19). */
     private const API_HOST = 'https://platform-api2.max.ru';
@@ -77,6 +83,7 @@ final class KRV_MAX_Autopost {
         add_filter('cron_schedules', [__CLASS__, 'cron_schedules']);
 
         add_action('admin_menu', [__CLASS__, 'admin_menu']);
+        add_filter('plugin_action_links_' . plugin_basename(__FILE__), [__CLASS__, 'plugin_action_links']);
         add_action('admin_init', [__CLASS__, 'register_settings']);
         add_action('admin_notices', [__CLASS__, 'admin_notices']);
 
@@ -212,6 +219,8 @@ final class KRV_MAX_Autopost {
                 }
             }
 
+            // Local PEM cache. WP_Filesystem may ask for FTP credentials and cannot run here.
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir
             if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
                 continue;
             }
@@ -225,13 +234,15 @@ final class KRV_MAX_Autopost {
             $payload = rtrim($base_data) . "\n\n" . trim($ru_data) . "\n";
             $tmp     = $target . '.tmp.' . getmypid();
             if (@file_put_contents($tmp, $payload, LOCK_EX) === false) {
-                @unlink($tmp);
+                wp_delete_file($tmp);
                 continue;
             }
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
             if (!@rename($tmp, $target)) {
-                @unlink($target);
+                wp_delete_file($target);
+                // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
                 if (!@rename($tmp, $target)) {
-                    @unlink($tmp);
+                    wp_delete_file($tmp);
                     continue;
                 }
             }
@@ -272,6 +283,8 @@ final class KRV_MAX_Autopost {
         }
         $ca = self::ca_bundle_path();
         if ($ca) {
+            // http_api_curl passes a cURL handle. CAINFO has to be set on that handle.
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
             curl_setopt($handle, CURLOPT_CAINFO, $ca);
         }
     }
@@ -493,38 +506,37 @@ final class KRV_MAX_Autopost {
      * @return int[]
      */
     private static function queued_post_ids_for_upgrade(): array {
+        global $wpdb;
+
         $ids = [];
-        $paged = 1;
-        while ($paged <= 20) {
-            $q = new WP_Query([
-                'post_type' => 'any',
-                'post_status' => 'any',
-                'posts_per_page' => 500,
-                'paged' => $paged,
-                'fields' => 'ids',
-                'orderby' => 'ID',
-                'order' => 'ASC',
-                'no_found_rows' => true,
-                'suppress_filters' => true,
-                'update_post_meta_cache' => false,
-                'update_post_term_cache' => false,
-                'ignore_sticky_posts' => true,
-                'meta_query' => [
-                    ['key' => self::META_STATUS, 'value' => 'queued'],
-                ],
-            ]);
-            if (empty($q->posts)) {
+        $page_size = 500;
+        $offset = 0;
+        while ($offset < 20 * $page_size) {
+            // Not WP_Query: that scan needed suppress_filters, which Plugin Check rejects, and pre_get_posts must not hide queued posts.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+            $rows = $wpdb->get_col($wpdb->prepare(
+                "SELECT DISTINCT pm.post_id
+                 FROM {$wpdb->postmeta} pm
+                 INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+                 WHERE pm.meta_key = %s AND pm.meta_value = %s
+                 ORDER BY pm.post_id ASC
+                 LIMIT %d OFFSET %d",
+                self::META_STATUS,
+                'queued',
+                $page_size,
+                $offset
+            ));
+            if (!is_array($rows) || $rows === []) {
                 break;
             }
-            foreach ($q->posts as $post_id) {
+            foreach ($rows as $post_id) {
                 $ids[] = (int) $post_id;
             }
-            if (count($q->posts) < 500) {
+            if (count($rows) < $page_size) {
                 break;
             }
-            $paged++;
+            $offset += $page_size;
         }
-        wp_reset_postdata();
 
         $only = apply_filters('krv_max_autopost_upgrade_queue_ids', null);
         if (is_array($only)) {
@@ -731,6 +743,16 @@ final class KRV_MAX_Autopost {
         add_menu_page('MAX Autopost','MAX Autopost','manage_options','krv-max-autopost',[__CLASS__,'render_page'],'dashicons-megaphone',59);
     }
 
+    /**
+     * @param array<int,string> $links
+     * @return array<int,string>
+     */
+    public static function plugin_action_links(array $links): array {
+        $settings = '<a href="' . esc_url(admin_url('admin.php?page=krv-max-autopost')) . '">' . esc_html('Настройки') . '</a>';
+        array_unshift($links, $settings);
+        return $links;
+    }
+
     public static function admin_notices(): void {
         if (!current_user_can('manage_options')) return;
 
@@ -770,8 +792,14 @@ final class KRV_MAX_Autopost {
             echo '<a href="'.esc_url($dismiss).'">Скрыть</a>.</p></div>';
         }
 
+        $notice_allowed = [
+            'div' => ['class' => true],
+            'p' => [],
+            'strong' => [],
+            'a' => ['href' => true, 'class' => true],
+        ];
         foreach (self::stuck_queue_notices() as $notice) {
-            echo $notice;
+            echo wp_kses($notice, $notice_allowed);
         }
     }
 
@@ -782,15 +810,17 @@ final class KRV_MAX_Autopost {
     public static function render_page(): void {
         if (!current_user_can('manage_options')) return;
 
-        $tab = isset($_GET['tab']) ? sanitize_key((string)$_GET['tab']) : 'settings';
+        // Read-only tab switch. The value is constrained to known keys below.
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        $tab = isset($_GET['tab']) ? sanitize_key((string) wp_unslash($_GET['tab'])) : 'settings';
         $s = self::get_settings();
 
         echo '<div class="wrap"><h1>MAX Autopost (Free) ' . esc_html(self::VERSION) . '</h1>';
         echo '<h2 class="nav-tab-wrapper">';
-        echo self::tab_link('settings','Настройки',$tab);
-        echo self::tab_link('queue','Очередь',$tab);
-        echo self::tab_link('logs','Логи',$tab);
-        echo self::tab_link('help','Техпомощь',$tab);
+        self::tab_link('settings','Настройки',$tab);
+        self::tab_link('queue','Очередь',$tab);
+        self::tab_link('logs','Логи',$tab);
+        self::tab_link('help','Техпомощь',$tab);
         echo '</h2>';
 
         if ($tab === 'settings') self::tab_settings($s);
@@ -835,10 +865,10 @@ final class KRV_MAX_Autopost {
         echo '<table class="form-table" role="presentation"><tbody>';
     }
 
-    private static function tab_link(string $tab, string $label, string $active): string {
+    private static function tab_link(string $tab, string $label, string $active): void {
         $cls = ($tab === $active) ? 'nav-tab nav-tab-active' : 'nav-tab';
         $url = admin_url('admin.php?page=krv-max-autopost&tab=' . $tab);
-        return '<a class="' . esc_attr($cls) . '" href="' . esc_url($url) . '">' . esc_html($label) . '</a>';
+        echo '<a class="' . esc_attr($cls) . '" href="' . esc_url($url) . '">' . esc_html($label) . '</a>';
     }
 
     private static function tab_settings(array $s): void {
@@ -871,10 +901,11 @@ final class KRV_MAX_Autopost {
 chat_abcd123">'.esc_textarea((string)$s['additional_chat_ids']).'</textarea>';
         echo '<p class="description">По одному ID на строку (каналы и группы). Пустые строки и дубликаты отбрасываются.</p>';
         if ($targets_n > 0) {
-            $warn = $targets_n > 1
-                ? ' <strong style="color:#b32d2e;">Каждый пост уйдёт в '.$targets_n.' чата(ов) = до '.$targets_n.' сообщений в MAX.</strong>'
-                : '';
-            echo '<p class="description"><strong>Целей сейчас: '.esc_html((string)$targets_n).'.</strong>'.$warn.'</p>';
+            echo '<p class="description"><strong>Целей сейчас: '.esc_html((string)$targets_n).'.</strong>';
+            if ($targets_n > 1) {
+                echo ' <strong style="color:#b32d2e;">Каждый пост уйдёт в '.esc_html((string)$targets_n).' чата(ов) = до '.esc_html((string)$targets_n).' сообщений в MAX.</strong>';
+            }
+            echo '</p>';
         } else {
             echo '<p class="description" style="color:#b32d2e;"><strong>Целей: 0.</strong> Укажите основной или дополнительные Chat ID.</p>';
         }
@@ -959,8 +990,7 @@ chat_abcd123">'.esc_textarea((string)$s['additional_chat_ids']).'</textarea>';
         echo '<tr><th>Типы записей</th><td>';
         echo '<p style="margin-top:0;">Выберите, какие типы записей (включая кастомные) отправлять в MAX:</p>';
         foreach ($post_types as $pt_key => $pt_label) {
-            $checked = in_array($pt_key, $enabled_types, true) ? ' checked="checked"' : '';
-            echo '<label style="display:block;margin:0 0 6px;"><input type="checkbox" name="'.esc_attr(self::OPT).'[enabled_post_types][]" value="'.esc_attr($pt_key).'"'.$checked.'> '.esc_html($pt_label).' <code>('.esc_html($pt_key).')</code></label>';
+            echo '<label style="display:block;margin:0 0 6px;"><input type="checkbox" name="'.esc_attr(self::OPT).'[enabled_post_types][]" value="'.esc_attr($pt_key).'"'.checked(in_array($pt_key, $enabled_types, true), true, false).'> '.esc_html($pt_label).' <code>('.esc_html($pt_key).')</code></label>';
         }
         echo '<p class="description">Если не выбрать ни один тип — будет использоваться <code>post</code>.</p>';
         echo '</td></tr>';
@@ -1073,7 +1103,9 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
         $err_count = self::queue_status_count('error');
         $batch = self::REQUEUE_BATCH;
 
-        $status_filter = isset($_GET['qstatus']) ? sanitize_key((string)$_GET['qstatus']) : 'all';
+        // Read-only queue filter.
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        $status_filter = isset($_GET['qstatus']) ? sanitize_key((string) wp_unslash($_GET['qstatus'])) : 'all';
         if (!in_array($status_filter, ['all', 'queued', 'error', 'partial_success', 'sent'], true)) {
             $status_filter = 'all';
         }
@@ -1137,6 +1169,8 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
         echo '<a class="button" href="'.esc_url($preview_url).'">Переочередь published: сначала просмотр</a>';
         echo '</div>';
 
+        // Read-only preview flag. The execute action has its own nonce.
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended
         if (!empty($_GET['requeue_preview'])) {
             self::render_requeue_preview($targets_n);
         }
@@ -1380,7 +1414,9 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
         if (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) return;
         if (wp_is_post_revision($post_id) || wp_is_post_autosave($post_id)) return;
 
-        if (!isset($_POST['krv_max_metabox_nonce']) || !wp_verify_nonce((string)$_POST['krv_max_metabox_nonce'],'krv_max_metabox')) return;
+        if (!isset($_POST['krv_max_metabox_nonce'])) return;
+        $metabox_nonce = sanitize_text_field(wp_unslash((string) $_POST['krv_max_metabox_nonce']));
+        if (!wp_verify_nonce($metabox_nonce, 'krv_max_metabox')) return;
         if (!current_user_can('edit_post',$post_id)) return;
 
         $disable = !empty($_POST['krv_max_disable']) ? 1 : 0;
@@ -1388,7 +1424,7 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
         else delete_post_meta($post_id,self::META_DISABLE);
 
         if (isset($_POST['krv_max_override'])) {
-            $txt = sanitize_textarea_field((string)$_POST['krv_max_override']);
+            $txt = sanitize_textarea_field(wp_unslash((string) $_POST['krv_max_override']));
             if ($txt !== '') update_post_meta($post_id,self::META_OVERRIDE,$txt);
             else delete_post_meta($post_id,self::META_OVERRIDE);
         }
@@ -1423,10 +1459,10 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
      * Safe during transition_post_status (before save_metabox writes meta).
      */
     private static function is_disable_requested_for_post(int $post_id): bool {
-        if (
-            isset($_POST['krv_max_metabox_nonce'])
-            && wp_verify_nonce((string)$_POST['krv_max_metabox_nonce'], 'krv_max_metabox')
-        ) {
+        $metabox_nonce = isset($_POST['krv_max_metabox_nonce'])
+            ? sanitize_text_field(wp_unslash((string) $_POST['krv_max_metabox_nonce']))
+            : '';
+        if ($metabox_nonce !== '' && wp_verify_nonce($metabox_nonce, 'krv_max_metabox')) {
             // Explicit checkbox state from the same editor submit.
             return !empty($_POST['krv_max_disable']);
         }
@@ -1537,6 +1573,8 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
         }
 
         if (function_exists('set_time_limit')) {
+            // Shared hosts kill the batch when the default limit is 30 seconds.
+            // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged
             @set_time_limit(self::RUN_BUDGET_SEC + 30);
         }
 
@@ -1912,7 +1950,7 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
         if (!current_user_can('manage_options')) wp_die('Forbidden');
 
         $confirmed = !empty($_POST['krv_max_requeue_confirm']);
-        $nonce = isset($_REQUEST['_wpnonce']) ? (string) $_REQUEST['_wpnonce'] : '';
+        $nonce = isset($_REQUEST['_wpnonce']) ? sanitize_text_field(wp_unslash((string) $_REQUEST['_wpnonce'])) : '';
         $nonce_ok = $nonce !== '' && (
             wp_verify_nonce($nonce, 'krv_max_requeue_published_execute')
             || wp_verify_nonce($nonce, 'krv_max_requeue_published_current_settings')
@@ -2147,32 +2185,22 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
             return false;
         }
 
-        // step2
+        // step2. Redirects stay off: the URL already passed the host allowlist.
         $upload_url = (string)$j1['url'];
         if (!self::is_allowed_upload_url($upload_url)) {
             self::log('upload_step2', 0, $post_id, 'Rejected upload_url (SSRF guard): '.self::sanitize_upload_log_text($upload_url));
             return false;
         }
 
-        $ch = curl_init($upload_url);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, ['data'=>new CURLFile($file)]);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 60);
-        curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
-        curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
-        $ca = self::ca_bundle_path();
-        if ($ca) {
-            curl_setopt($ch, CURLOPT_CAINFO, $ca);
+        $posted = self::post_image_file($upload_url, $file);
+        if ($posted === null) {
+            self::log('upload_step2', 0, $post_id, 'Could not read image file');
+            return false;
         }
-
-        $out = curl_exec($ch);
-        $code2 = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $cerr = curl_error($ch);
-        curl_close($ch);
-
-        if ($out === false) {
-            self::log('upload_step2', $code2 ?: 0, $post_id, 'cURL error: '.self::sanitize_upload_log_text($cerr));
+        $code2 = (int) $posted['code'];
+        $out = (string) $posted['body'];
+        if ($posted['error'] !== '') {
+            self::log('upload_step2', $code2, $post_id, 'HTTP error: '.self::sanitize_upload_log_text($posted['error']));
             return false;
         }
 
@@ -2195,6 +2223,70 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
         }
 
         return $normalized;
+    }
+
+    /**
+     * MAX step2 expects multipart field "data". Redirects are disabled by the caller URL check.
+     *
+     * @return array{code:int,body:string,error:string}|null
+     */
+    private static function post_image_file(string $url, string $file): ?array {
+        $raw = file_get_contents($file);
+        if ($raw === false) {
+            return null;
+        }
+
+        $filename = sanitize_file_name(basename($file));
+        if ($filename === '') {
+            $filename = 'image.jpg';
+        }
+        $mime = 'application/octet-stream';
+        if (function_exists('wp_get_image_mime')) {
+            $detected = wp_get_image_mime($file);
+            if (is_string($detected) && preg_match('#^image/[a-z0-9.+-]+$#', $detected)) {
+                $mime = $detected;
+            }
+        }
+
+        $boundary = 'krvmax';
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $boundary .= wp_generate_password(8, false, false);
+            if (!str_contains($raw, $boundary)) {
+                break;
+            }
+        }
+        if (str_contains($raw, $boundary)) {
+            return null;
+        }
+
+        $body = '--' . $boundary . "\r\n"
+            . 'Content-Disposition: form-data; name="data"; filename="' . $filename . "\"\r\n"
+            . 'Content-Type: ' . $mime . "\r\n\r\n"
+            . $raw . "\r\n"
+            . '--' . $boundary . "--\r\n";
+
+        $response = wp_remote_post($url, self::with_ssl_ca([
+            'timeout' => 60,
+            'redirection' => 0,
+            'headers' => [
+                'Content-Type' => 'multipart/form-data; boundary=' . $boundary,
+            ],
+            'body' => $body,
+        ]));
+
+        if (is_wp_error($response)) {
+            return [
+                'code' => 0,
+                'body' => '',
+                'error' => $response->get_error_message(),
+            ];
+        }
+
+        return [
+            'code' => (int) wp_remote_retrieve_response_code($response),
+            'body' => (string) wp_remote_retrieve_body($response),
+            'error' => '',
+        ];
     }
 
 
@@ -3894,6 +3986,8 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
             delete_option($timeout_name);
         }
 
+        // INSERT IGNORE is the mutex. add_option() updates an existing row and is not atomic here.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
         $inserted = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, %s)",
             $name,
@@ -3905,6 +3999,7 @@ sku|Артикул">'.esc_textarea((string)$s['custom_fields_map']).'</textarea>
         }
 
         $expires_at = (string) ($now + $ttl);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
         $wpdb->query($wpdb->prepare(
             "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, %s)
              ON DUPLICATE KEY UPDATE option_value = %s",

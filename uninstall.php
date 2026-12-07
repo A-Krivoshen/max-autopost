@@ -10,20 +10,33 @@ delete_option('krv_max_autopost_worker_enabled');
 delete_option('krv_max_autopost_upgrade_notice');
 
 global $wpdb;
-$wpdb->query("DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE '_krv_max_%'");
-$wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_krv_max_%'");
-$wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_timeout_krv_max_%'");
+// Uninstall removes this plugin's rows. There is nothing left to cache.
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+$wpdb->query($wpdb->prepare(
+    "DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE %s",
+    $wpdb->esc_like('_krv_max_') . '%'
+));
+// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+$wpdb->query($wpdb->prepare(
+    "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
+    $wpdb->esc_like('_transient_krv_max_') . '%'
+));
+$wpdb->query($wpdb->prepare(
+    "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
+    $wpdb->esc_like('_transient_timeout_krv_max_') . '%'
+));
+// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
-// Remove cached combined CA bundle (uploads/krv-max-autopost/).
-$upload = function_exists('wp_upload_dir') ? wp_upload_dir(null, false) : null;
-if (is_array($upload) && empty($upload['error']) && !empty($upload['basedir'])) {
-    $dir = trailingslashit((string)$upload['basedir']) . 'krv-max-autopost';
-    if (is_dir($dir)) {
-        foreach (glob($dir . '/ca-combined-*.pem') ?: [] as $file) {
-            if (is_file($file)) {
-                @unlink($file);
+$krv_max_upload = function_exists('wp_upload_dir') ? wp_upload_dir(null, false) : null;
+if (is_array($krv_max_upload) && empty($krv_max_upload['error']) && !empty($krv_max_upload['basedir'])) {
+    $krv_max_dir = trailingslashit((string)$krv_max_upload['basedir']) . 'krv-max-autopost';
+    if (is_dir($krv_max_dir)) {
+        foreach (glob($krv_max_dir . '/ca-combined-*.pem') ?: [] as $krv_max_file) {
+            if (is_file($krv_max_file)) {
+                wp_delete_file($krv_max_file);
             }
         }
-        @rmdir($dir);
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- empty cache directory after its files are gone.
+        @rmdir($krv_max_dir);
     }
 }

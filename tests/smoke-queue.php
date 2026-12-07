@@ -1,6 +1,6 @@
 <?php
 /**
- * Disposable-stand smoke for MAX Autopost 1.12.0.
+ * Disposable-stand smoke for MAX Autopost 1.12.1.
  *
  *   KRV_MAX_SMOKE_ALLOW=1 wp eval-file tests/smoke-queue.php --skip-plugins
  *
@@ -324,7 +324,7 @@ register_shutdown_function(static function (): void {
     delete_option('_transient_timeout_krv_max_smoke_lock');
 });
 
-update_option('krv_max_autopost_ver', '1.12.0', false);
+update_option('krv_max_autopost_ver', '1.12.1', false);
 
 $plugin = dirname(__DIR__) . '/max-autopost.php';
 if (!is_readable($plugin)) {
@@ -509,8 +509,8 @@ if ((int) get_option('krv_max_autopost_worker_enabled') !== 1) {
 if (krv_option_raw('krv_max_autopost_queue_cutoff') !== $cutoff_raw || krv_option_raw('krv_max_autopost_install_stamp') !== $stamp_raw) {
     krv_fail('upgrade rewrote cutoff or stamp');
 }
-if ((string) get_option('krv_max_autopost_ver') !== '1.12.0') {
-    krv_fail('version was not set to 1.12.0');
+if ((string) get_option('krv_max_autopost_ver') !== '1.12.1') {
+    krv_fail('version was not set to 1.12.1');
 }
 foreach ([$fresh_a, $fresh_b] as $id) {
     if ((string) get_post_meta($id, '_krv_max_status', true) !== 'queued') {
@@ -1062,7 +1062,7 @@ foreach ($wanted as $key) {
         krv_fail('status is missing ' . $key);
     }
 }
-if (!str_contains($status['stdout'], 'version: 1.12.0') || !preg_match('/^token: .*\*.*$/m', $status['stdout']) || !preg_match('/^chat_id: .*\*.*$/m', $status['stdout'])) {
+if (!str_contains($status['stdout'], 'version: 1.12.1') || !preg_match('/^token: .*\*.*$/m', $status['stdout']) || !preg_match('/^chat_id: .*\*.*$/m', $status['stdout'])) {
     krv_fail('status version or secret mask');
 }
 if (!str_contains($status['stdout'], 'worker: off')) {
@@ -1110,8 +1110,8 @@ if ((int) get_option('krv_max_autopost_worker_enabled') !== 0) {
 }
 krv_ok('cli status and queue list');
 
-if ((string) get_option('krv_max_autopost_ver') !== '1.12.0') {
-    krv_fail('version drifted from 1.12.0');
+if ((string) get_option('krv_max_autopost_ver') !== '1.12.1') {
+    krv_fail('version drifted from 1.12.1');
 }
 
 echo "SMOKE OK\n";

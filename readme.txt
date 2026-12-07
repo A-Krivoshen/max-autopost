@@ -4,7 +4,7 @@ Tags: max, autopost, wordpress, bot, cron
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 8.0
-Stable tag: 1.12.0
+Stable tag: 1.12.1
 License: MIT
 License URI: https://opensource.org/license/mit/
 
@@ -31,6 +31,8 @@ License URI: https://opensource.org/license/mit/
 4) Нажмите “Отправить тест”
 
 == Changelog ==
+= 1.12.1 =
+* Fixed plugin not loading in the WordPress.org build. Added a Settings link on the Plugins screen.
 = 1.12.0 =
 * Обновление не выключает автоворкер и не сбрасывает stamp/cutoff. Протухают только queued старше 14 дней. sent и partial_success не меняются.
 * Отправка одного поста: KRV_MAX_Autopost::send_post_now() и wp max-autopost send <id> [--force] [--dry-run].
