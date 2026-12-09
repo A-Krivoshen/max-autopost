@@ -1,0 +1,42 @@
+# Copyright (C) 2026 Aleksey Krivoshein
+# This file is distributed under the GPLv2 or later.
+msgid ""
+msgstr ""
+"Content-Transfer-Encoding: 8bit\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ru_RU\n"
+"Language-Team: Russian\n"
+"Last-Translator: Aleksey Krivoshein\n"
+"MIME-Version: 1.0\n"
+"PO-Revision-Date: 2026-12-08 19:37+0000\n"
+"Plural-Forms: nplurals=3; plural=(n % 10 == 1 && n % 100 != 11) ? 0 : ((n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? 1 : 2);\n"
+"POT-Creation-Date: 2026-12-09T14:54:25+00:00\n"
+"Project-Id-Version: Krivoshein Autopost for MAX 1.12.1\n"
+"Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/krivoshein-autopost-for-max\n"
+"X-Domain: krivoshein-autopost-for-max\n"
+"X-Generator: WP-CLI 3.0.1\n"
+
+#. Plugin Name of the plugin
+#: max-autopost.php:3
+msgid "Krivoshein Autopost for MAX"
+msgstr "Krivoshein Autopost for MAX"
+
+#. Plugin URI of the plugin
+#: max-autopost.php:4
+msgid "https://github.com/A-Krivoshen/max-autopost"
+msgstr "https://github.com/A-Krivoshen/max-autopost"
+
+#. Description of the plugin
+#: max-autopost.php:5
+msgid "Publish WordPress posts to MAX chats and channels. One message can include an image, text, and a button. Not an official MAX product."
+msgstr "Публикует записи WordPress в чаты и каналы MAX. В одном сообщении могут быть картинка, текст и кнопка. Это не официальный продукт MAX."
+
+#. Author of the plugin
+#: max-autopost.php:9
+msgid "Aleksey Krivoshein"
+msgstr "Алексей Кривошеин"
+
+#. Author URI of the plugin
+#: max-autopost.php:10
+msgid "https://krivoshein.site"
+msgstr "https://krivoshein.site"
